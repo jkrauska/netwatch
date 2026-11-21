@@ -128,6 +128,26 @@ go run ./cmd/netwatch -skip-ip 192.168.7.60,192.168.7.61
 Discovery is cross-platform: macOS/BSD read the kernel caches via `arp`/`ndp`,
 Linux via `ip neigh`.
 
+### Running as a systemd service (Linux)
+
+`deploy/` holds a unit and a one-time installer for a Debian host or LXC. Put
+`DEPLOY_HOST = root@<host>` in a gitignored `local.mk`, then:
+
+```sh
+make deploy-install   # once: netwatch user, ping-socket sysctl, unit
+make deploy           # cross-compile linux/amd64, copy, restart
+```
+
+The service runs as an unprivileged `netwatch` user and keeps its database in
+`/var/lib/netwatch`. The host must sit directly on the subnet it scans.
+
+The ping sweep needs `net.ipv4.ping_group_range` to include the service's
+group. Most distros open it to everyone, but in an unprivileged container it
+starts closed, so the installer opens it for the `netwatch` group. To check the
+sweep, read the end-of-scan log line: `N of M answered ping` should be close to
+the number of live hosts. (`via sweep` counts only hosts the neighbor table
+did not already have, and is usually 0.)
+
 ### Security note
 
 netwatch has no authentication and, by default, binds all interfaces (`:9911`),

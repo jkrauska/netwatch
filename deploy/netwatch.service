@@ -1,0 +1,27 @@
+[Unit]
+Description=netwatch (LAN device discovery with a web UI)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=netwatch
+Group=netwatch
+# The SQLite inventory lives here, named after the scanned subnet.
+StateDirectory=netwatch
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/netwatch
+# network-online.target is not reliable in an LXC, and netwatch exits at once
+# if no interface has a private IPv4 address yet (e.g. DHCP still pending).
+ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ip -4 route show default | grep -q . && exit 0; sleep 1; done'
+ExecStart=/usr/local/bin/netwatch -listen :9911 -db /var/lib/netwatch/netwatch.db
+# Always, not on-failure: the UI's Stop button exits 0.
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

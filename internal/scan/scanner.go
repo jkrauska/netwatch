@@ -172,7 +172,7 @@ func (s *Scanner) Scan(ctx context.Context) error {
 		}
 		targets = filtered
 	}
-	swept := 0
+	swept, replied := 0, 0
 	for offset := 0; offset < len(targets); offset += bucketSize {
 		if ctx.Err() != nil {
 			break
@@ -187,6 +187,7 @@ func (s *Scanner) Scan(ctx context.Context) error {
 		if err != nil {
 			log.Printf("ping sweep: %v", err)
 		}
+		replied += len(alive)
 
 		// PingSweep replies are only subnet-scoped (macOS delivers other hosts'
 		// replies too), so dedupe against everything already handled to avoid
@@ -225,8 +226,11 @@ func (s *Scanner) Scan(ctx context.Context) error {
 	}
 
 	enrichers.Wait()
-	log.Printf("scan: complete, %d via sweep + %d reconciled, %s elapsed",
-		swept, len(resolved), time.Since(start).Round(time.Millisecond))
+	// "via sweep" counts only hosts the neighbor table did not already have, so
+	// it is normally 0 on a settled network. "answered ping" is every reply,
+	// which is what tells a working sweep from one that hears nothing.
+	log.Printf("scan: complete, %d via sweep + %d reconciled (%d of %d answered ping), %s elapsed",
+		swept, len(resolved), replied, len(targets), time.Since(start).Round(time.Millisecond))
 	return nil
 }
 

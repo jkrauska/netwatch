@@ -117,6 +117,12 @@
   tbody tr:hover td { background: var(--rowH); }
   td.ip { color: var(--accent); font-weight: 500; white-space: nowrap; }
   .secip { display: block; color: var(--faint); font-size: 11px; }
+  /* DHCP reservation on the eero: a lock after the address. Red when the host
+     is not currently on its reserved address. */
+  .resv { display: inline-flex; vertical-align: -2px; margin-left: 5px; color: var(--accent); cursor: help; }
+  .resv svg { width: 12px; height: 12px; display: block; }
+  .resv.mismatch { color: var(--danger); }
+  footer .eero-err { color: var(--danger); }
   td.mac { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .v6 { display: block; color: var(--faint); font-size: 11px; }
   td.name { font-weight: 500; }
@@ -229,6 +235,7 @@
 <footer>
   <span><b id="count">0</b> devices</span>
   <span><span class="live">●</span> <b id="online">0</b> online</span>
+  <span id="eero" hidden></span>
   <span class="right">updated <b id="updated">—</b></span>
   <span id="status"></span>
 </footer>
@@ -330,8 +337,30 @@ function ip4key(h) {
   return ip.split(".").map(n => n.padStart(3, "0")).join(".");
 }
 function primaryName(h) {
-  const base = h.mdns_name || h.hostname || "";
+  const base = h.mdns_name || h.hostname || eeroName(h);
   return base ? decorateAudioName(h, base) : "";
+}
+
+// eeroName is the router's label for a host: the reservation description if
+// there is one (always hand-written), else eero's client name.
+function eeroName(h) {
+  const e = h.eero;
+  return e ? (e.reserved_name || e.name || "") : "";
+}
+
+const LOCK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+  stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
+
+// reservationHTML marks a host that has a DHCP reservation on the eero.
+function reservationHTML(h) {
+  const e = h.eero;
+  if (!e || !e.reserved) return "";
+  const onIt = (h.ipv4 || []).includes(e.reserved_ip);
+  const label = e.reserved_name ? ` (${e.reserved_name})` : "";
+  const title = onIt
+    ? `Reserved on eero: ${e.reserved_ip}${label}`
+    : `Reserved on eero for ${e.reserved_ip}${label}, but currently on ${(h.ipv4 || []).join(", ") || "no IPv4"}`;
+  return `<span class="resv${onIt ? "" : " mismatch"}" title="${esc(title).replace(/"/g, "&quot;")}">${LOCK_SVG}</span>`;
 }
 
 // decorateAudioName turns a bare RAOP room label into a richer
@@ -486,7 +515,7 @@ function updateData(row, h) {
   setHTML(c.icon, iconSVG(cat));
   c.icon.title = known ? CATEGORY_LABELS[h.category] : "";
 
-  const ipHTML = ((h.ipv4 || []).map(esc).join("<br>") || "—") +
+  const ipHTML = ((h.ipv4 || []).map(esc).join("<br>") || "—") + reservationHTML(h) +
     (h.secondary_ips || []).map(x => `<span class="secip" title="outside scanned subnet">${esc(x)}</span>`).join("");
   setHTML(c.ip, ipHTML);
 
@@ -576,7 +605,8 @@ function filterSort() {
     if (!f) return true;
     const hay = [...(h.ipv4 || []), ...(h.secondary_ips || []), ...(h.ipv6_global || []),
       ...(h.ipv6_local || []), h.mac, h.vendor, h.hostname, h.mdns_name, h.mdns_model,
-      h.category, CATEGORY_LABELS[h.category], h.comment, ...detectionTags(h)].join(" ").toLowerCase();
+      h.category, CATEGORY_LABELS[h.category], h.comment, ...detectionTags(h),
+      ...(h.eero ? [h.eero.name, h.eero.hostname, h.eero.reserved_name, h.eero.reserved ? "reserved" : ""] : [])].join(" ").toLowerCase();
     return hay.includes(f);
   });
   const sorter = sorters[sortKey] || sorters.ipv4;
@@ -612,6 +642,24 @@ function render() {
   $("empty").textContent = hosts.length ? "No hosts match your filter." : "Scanning the local network…";
 }
 
+// setEeroUI shows the eero overlay's health in the footer, if it is enabled.
+function setEeroUI(e) {
+  const el = $("eero");
+  if (!e || !e.enabled) { el.hidden = true; return; }
+  el.hidden = false;
+  const when = e.updated_at && !e.updated_at.startsWith("0001") ? ago(e.updated_at) : "";
+  if (e.error) {
+    el.innerHTML = `<span class="eero-err">eero: refresh failed</span>` + (when ? ` (data from ${esc(when)})` : "");
+    el.title = e.error;
+  } else if (!when) {
+    el.textContent = "eero: loading…";
+    el.title = "";
+  } else {
+    el.innerHTML = `eero: <b>${e.reservations}</b> reserved`;
+    el.title = `${e.clients} clients known to eero · read ${when}`;
+  }
+}
+
 function tickCosmetic() {
   for (const row of rowEls.values()) updateCosmetic(row);
 }
@@ -628,6 +676,7 @@ async function refresh() {
     $("updated").textContent = new Date(data.generated_at).toLocaleTimeString();
     $("status").textContent = "";
     setPauseUI(!!data.paused);
+    setEeroUI(data.eero);
     render();
   } catch (e) {
     $("status").textContent = " · connection lost";
@@ -821,6 +870,8 @@ const CSV_COLUMNS = [
   ["mDNS Name",    h => h.mdns_name || ""],
   ["Detection",    h => detectionTags(h).join(" ")],
   ["Model",        h => h.mdns_model || ""],
+  ["eero Name",    h => eeroName(h)],
+  ["Reserved IP",  h => (h.eero && h.eero.reserved_ip) || ""],
   ["Vendor",       h => h.vendor || ""],
   ["MAC",          h => h.mac || ""],
   ["IPv6",         h => [...(h.ipv6_global || []), ...(h.ipv6_local || [])].join(" ")],

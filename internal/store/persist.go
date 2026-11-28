@@ -35,6 +35,21 @@ CREATE TABLE IF NOT EXISTS hosts (
 	comment       TEXT NOT NULL DEFAULT '',
 	first_seen    TEXT NOT NULL DEFAULT '',
 	last_seen     TEXT NOT NULL DEFAULT ''
+);
+-- Last good read from the eero router (see eero.go), replaced wholesale on
+-- every refresh so it is there at startup before the first cloud round trip.
+CREATE TABLE IF NOT EXISTS eero_clients (
+	mac           TEXT PRIMARY KEY,
+	name          TEXT NOT NULL DEFAULT '',
+	hostname      TEXT NOT NULL DEFAULT '',
+	lease_ip      TEXT NOT NULL DEFAULT '',
+	reserved      INTEGER NOT NULL DEFAULT 0,
+	reserved_ip   TEXT NOT NULL DEFAULT '',
+	reserved_name TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL DEFAULT ''
 );`
 
 // migrations brings an older `hosts` table up to the current schema. Each
@@ -222,4 +237,63 @@ func decodeTime(s string) time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// SaveEero replaces the stored eero overlay with info, read at time at.
+func (d *DB) SaveEero(info map[string]EeroInfo, at time.Time) error {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM eero_clients`); err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT INTO eero_clients (mac, name, hostname,
+		lease_ip, reserved, reserved_ip, reserved_name) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for mac, i := range info {
+		if _, err := stmt.Exec(mac, i.Name, i.Hostname, i.LeaseIP, i.Reserved,
+			i.ReservedIP, i.ReservedName); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('eero_updated_at', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, encodeTime(at)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LoadEero returns the stored eero overlay and when it was read. An empty map
+// and zero time mean nothing has been stored yet.
+func (d *DB) LoadEero() (map[string]EeroInfo, time.Time, error) {
+	rows, err := d.db.Query(`SELECT mac, name, hostname, lease_ip, reserved,
+		reserved_ip, reserved_name FROM eero_clients`)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer rows.Close()
+	out := make(map[string]EeroInfo)
+	for rows.Next() {
+		var mac string
+		var i EeroInfo
+		if err := rows.Scan(&mac, &i.Name, &i.Hostname, &i.LeaseIP, &i.Reserved,
+			&i.ReservedIP, &i.ReservedName); err != nil {
+			return nil, time.Time{}, err
+		}
+		out[mac] = i
+	}
+	if err := rows.Err(); err != nil {
+		return nil, time.Time{}, err
+	}
+	var at string
+	err = d.db.QueryRow(`SELECT value FROM meta WHERE key = 'eero_updated_at'`).Scan(&at)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, time.Time{}, err
+	}
+	return out, decodeTime(at), nil
 }

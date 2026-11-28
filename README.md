@@ -91,6 +91,9 @@ Press `Ctrl-C` to stop the server.
 | `-db` | `netwatch.db` | Base SQLite database path for persistence (subnet is appended automatically; set empty to disable) |
 | `-skip-ip` | none | IP address to exclude from results (repeatable or comma-separated) |
 | `-skip-mac` | none | MAC address to exclude from results (repeatable or comma-separated) |
+| `-eero` | disabled | [eeroctl](https://github.com/fulviofreitas/eeroctl) executable; enables eero DHCP names and reservation markers |
+| `-eero-network` | CLI default | eero network ID to read |
+| `-eero-interval` | `5m` | How often to re-read leases and reservations from eero |
 
 Discovered hosts are persisted to a SQLite file derived from `-db` (created on
 first run) so first/last-seen history survives restarts. The scanned subnet is
@@ -100,6 +103,20 @@ default `-db netwatch.db`, scanning `192.168.7.0/24` writes to
 previous network's database.
 
 Hosts matched by `-skip-ip` / `-skip-mac` are never pinged, enriched, or stored.
+
+### eero integration (optional)
+
+With `-eero eero`, netwatch runs `eero -o json network dhcp leases` and
+`... reservations` every `-eero-interval`. Hosts with a DHCP reservation get a
+lock after their IPv4 address (red if the host is not currently on its reserved
+address; hover for details), eero's client name or the reservation description
+fills the Name column when mDNS and reverse DNS have nothing, and typing
+`reserved` in the filter shows only reserved hosts. The footer shows the number
+of reservations, or the error if the last refresh failed (the previous data is
+kept). Nothing from eero is written to the database. eeroctl must already be
+logged in (`eero auth login --no-keyring`); on a systemd host,
+`make deploy-eero` installs it and copies your session (see
+`deploy/install-eero.sh`).
 
 Example — scan a specific interface and serve on port 9000:
 

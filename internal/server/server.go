@@ -74,14 +74,16 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 
 	hosts := s.store.Snapshot()
 	resp := struct {
-		GeneratedAt time.Time    `json:"generated_at"`
-		Count       int          `json:"count"`
-		Paused      bool         `json:"paused"`
-		Hosts       []store.Host `json:"hosts"`
+		GeneratedAt time.Time        `json:"generated_at"`
+		Count       int              `json:"count"`
+		Paused      bool             `json:"paused"`
+		Eero        store.EeroStatus `json:"eero"`
+		Hosts       []store.Host     `json:"hosts"`
 	}{
 		GeneratedAt: time.Now(),
 		Count:       len(hosts),
 		Paused:      s.ctrl != nil && s.ctrl.Paused(),
+		Eero:        s.store.EeroStatus(),
 		Hosts:       hosts,
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -4,7 +4,6 @@ import (
 	"net/netip"
 	"os/exec"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -24,24 +23,15 @@ var macRe = regexp.MustCompile(`([0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2}`)
 //	? (192.168.7.1) at 0:11:22:33:44:55 on en0 ifscope [ethernet]
 var arpLineRe = regexp.MustCompile(`\(([^)]+)\)\s+at\s+([0-9a-fA-F:]+)`)
 
-// Neighbors reads the kernel's IPv4 ARP cache and IPv6 NDP cache and returns
-// the resolved IP→MAC pairs. Entries without a real MAC (incomplete/expired)
-// are skipped. Errors running the tools are non-fatal; whatever resolved is
-// returned.
+// Neighbors (in neighbor_linux.go / neighbor_other.go) reads the kernel's IPv4
+// ARP cache and IPv6 NDP cache and returns the resolved IP→MAC pairs. Entries
+// without a real MAC (incomplete/failed/expired) are skipped. Errors running
+// the tools are non-fatal; whatever resolved is returned.
 //
-// The source command is platform-specific: Linux exposes both caches through
-// `ip neigh`, while macOS/BSD split them across `arp -an` (IPv4) and `ndp -an`
-// (IPv6). The line parsers below are pure functions so they stay unit-testable
-// regardless of the host OS.
-func Neighbors() []Neighbor {
-	if runtime.GOOS == "linux" {
-		return parseIPNeigh(run("ip", "neigh"))
-	}
-	var out []Neighbor
-	out = append(out, parseARP(run("arp", "-an"))...)
-	out = append(out, parseNDP(run("ndp", "-an"))...)
-	return out
-}
+// Only the source command is platform-specific: Linux exposes both caches
+// through `ip neigh`, while macOS/BSD split them across `arp -an` (IPv4) and
+// `ndp -an` (IPv6). The line parsers below are pure functions shared by every
+// platform so they stay unit-testable regardless of the host OS.
 
 func run(name string, args ...string) string {
 	out, err := exec.Command(name, args...).Output()

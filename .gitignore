@@ -38,3 +38,7 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Deploy: cross-compiled binary and the per-user deploy host
+/netwatch-linux-amd64
+local.mk

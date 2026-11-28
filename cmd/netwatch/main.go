@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jkrauska/netwatch/internal/eero"
 	"github.com/jkrauska/netwatch/internal/scan"
 	"github.com/jkrauska/netwatch/internal/server"
 	"github.com/jkrauska/netwatch/internal/store"
@@ -53,6 +54,35 @@ func (l *stringList) Set(v string) error {
 	return nil
 }
 
+// pollEero refreshes the store's eero overlay now and then every interval.
+// eero has no local API, so each read is a round trip to eero's cloud; minutes
+// apart is plenty for leases and reservations, which rarely change.
+func pollEero(ctx context.Context, st *store.Store, c *eero.Client, every time.Duration) {
+	if every < time.Minute {
+		every = time.Minute
+	}
+	for {
+		info, err := c.Fetch(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log.Printf("eero: %v", err)
+			st.SetEeroError(err)
+		default:
+			if err := st.SetEero(info, time.Now()); err != nil {
+				log.Printf("eero: saving to db: %v", err)
+			}
+			log.Printf("eero: %d clients, %d reservations", st.EeroStatus().Clients, st.EeroStatus().Reservations)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
 func main() {
 	var (
 		ifaceName = flag.String("iface", "", "network interface to scan (default: auto-detect)")
@@ -63,6 +93,9 @@ func main() {
 		workers   = flag.Int("workers", 128, "concurrent ping senders")
 		ouiFile   = flag.String("oui", "", "path to IEEE oui.txt or Wireshark manuf file")
 		dbPath    = flag.String("db", "netwatch.db", "SQLite database path for persistence (empty to disable)")
+		eeroCmd   = flag.String("eero", "", "eeroctl executable for DHCP names and reservations, e.g. \"eero\" (empty to disable)")
+		eeroNet   = flag.String("eero-network", "", "eero network ID (default: the CLI's preferred network)")
+		eeroEvery = flag.Duration("eero-interval", 5*time.Minute, "how often to re-read leases and reservations from eero")
 	)
 	var skipIPs, skipMACs stringList
 	flag.Var(&skipIPs, "skip-ip", "IP address to exclude from results (repeatable or comma-separated)")
@@ -138,6 +171,21 @@ func main() {
 	defer cancel()
 
 	go sc.Run(ctx, *interval)
+
+	if *eeroCmd != "" {
+		st.EnableEero()
+		// Show the last stored read right away; the cloud round trip below
+		// takes a few seconds and may fail.
+		if db != nil {
+			if info, at, err := db.LoadEero(); err != nil {
+				log.Printf("eero: loading from db: %v", err)
+			} else if len(info) > 0 {
+				st.RestoreEero(info, at)
+				log.Printf("eero: restored %d clients from db (read %s)", len(info), at.Format(time.RFC3339))
+			}
+		}
+		go pollEero(ctx, st, &eero.Client{Cmd: *eeroCmd, Network: *eeroNet}, *eeroEvery)
+	}
 
 	handler := server.New(st, sc)
 	handler.SetShutdown(func() {

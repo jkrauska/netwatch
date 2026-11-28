@@ -91,6 +91,9 @@ Press `Ctrl-C` to stop the server.
 | `-db` | `netwatch.db` | Base SQLite database path for persistence (subnet is appended automatically; set empty to disable) |
 | `-skip-ip` | none | IP address to exclude from results (repeatable or comma-separated) |
 | `-skip-mac` | none | MAC address to exclude from results (repeatable or comma-separated) |
+| `-eero` | disabled | [eeroctl](https://github.com/fulviofreitas/eeroctl) executable; enables eero DHCP names and reservation markers |
+| `-eero-network` | CLI default | eero network ID to read |
+| `-eero-interval` | `5m` | How often to re-read leases and reservations from eero |
 
 Discovered hosts are persisted to a SQLite file derived from `-db` (created on
 first run) so first/last-seen history survives restarts. The scanned subnet is
@@ -100,6 +103,20 @@ default `-db netwatch.db`, scanning `192.168.7.0/24` writes to
 previous network's database.
 
 Hosts matched by `-skip-ip` / `-skip-mac` are never pinged, enriched, or stored.
+
+### eero integration (optional)
+
+With `-eero eero`, netwatch runs `eero -o json network dhcp leases` and
+`... reservations` every `-eero-interval`. Hosts with a DHCP reservation get a
+lock after their IPv4 address (red if the host is not currently on its reserved
+address; hover for details), eero's client name or the reservation description
+fills the Name column when mDNS and reverse DNS have nothing, and typing
+`reserved` in the filter shows only reserved hosts. The footer shows the number
+of reservations, or the error if the last refresh failed (the previous data is
+kept). Nothing from eero is written to the database. eeroctl must already be
+logged in (`eero auth login --no-keyring`); on a systemd host,
+`make deploy-eero` installs it and copies your session (see
+`deploy/install-eero.sh`).
 
 Example — scan a specific interface and serve on port 9000:
 
@@ -127,6 +144,26 @@ go run ./cmd/netwatch -skip-ip 192.168.7.60,192.168.7.61
 
 Discovery is cross-platform: macOS/BSD read the kernel caches via `arp`/`ndp`,
 Linux via `ip neigh`.
+
+### Running as a systemd service (Linux)
+
+`deploy/` holds a unit and a one-time installer for a Debian host or LXC. Put
+`DEPLOY_HOST = root@<host>` in a gitignored `local.mk`, then:
+
+```sh
+make deploy-install   # once: netwatch user, ping-socket sysctl, unit
+make deploy           # cross-compile linux/amd64, copy, restart
+```
+
+The service runs as an unprivileged `netwatch` user and keeps its database in
+`/var/lib/netwatch`. The host must sit directly on the subnet it scans.
+
+The ping sweep needs `net.ipv4.ping_group_range` to include the service's
+group. Most distros open it to everyone, but in an unprivileged container it
+starts closed, so the installer opens it for the `netwatch` group. To check the
+sweep, read the end-of-scan log line: `N of M answered ping` should be close to
+the number of live hosts. (`via sweep` counts only hosts the neighbor table
+did not already have, and is usually 0.)
 
 ### Security note
 

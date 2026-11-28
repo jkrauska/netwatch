@@ -139,3 +139,49 @@ func assertSlice(t *testing.T, field string, got, want []string) {
 		}
 	}
 }
+
+func TestEeroPersistRoundTrip(t *testing.T) {
+	db := openTempDB(t)
+
+	if info, at, err := db.LoadEero(); err != nil || len(info) != 0 || !at.IsZero() {
+		t.Fatalf("empty LoadEero = %v, %v, %v", info, at, err)
+	}
+
+	s := New()
+	s.SetPersister(db)
+	at := time.Date(2026, 11, 28, 11, 0, 0, 0, time.UTC)
+	first := map[string]EeroInfo{
+		"aa:bb:cc:dd:ee:01": {Name: "thing", LeaseIP: "192.168.7.5", Reserved: true, ReservedIP: "192.168.7.5", ReservedName: "Thing"},
+		"aa:bb:cc:dd:ee:02": {Name: "phone", LeaseIP: "192.168.7.6"},
+	}
+	if err := s.SetEero(first, at); err != nil {
+		t.Fatal(err)
+	}
+	// A later read replaces the stored set wholesale.
+	second := map[string]EeroInfo{"aa:bb:cc:dd:ee:01": first["aa:bb:cc:dd:ee:01"]}
+	if err := s.SetEero(second, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	info, gotAt, err := db.LoadEero()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info) != 1 || info["aa:bb:cc:dd:ee:01"] != first["aa:bb:cc:dd:ee:01"] {
+		t.Errorf("LoadEero = %+v", info)
+	}
+	if !gotAt.Equal(at.Add(time.Hour)) {
+		t.Errorf("updated_at = %v", gotAt)
+	}
+
+	// A fresh store restored from the DB overlays hosts before any refresh.
+	fresh := New()
+	fresh.Upsert(Observation{MAC: "aa:bb:cc:dd:ee:01", IPv4: []string{"192.168.7.5"}})
+	fresh.RestoreEero(info, gotAt)
+	if h := fresh.Snapshot()[0]; h.Eero == nil || !h.Eero.Reserved {
+		t.Errorf("restored overlay missing: %+v", h.Eero)
+	}
+	if st := fresh.EeroStatus(); st.Reservations != 1 || st.Enabled {
+		t.Errorf("restored status = %+v", st)
+	}
+}

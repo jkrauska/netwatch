@@ -25,6 +25,7 @@ type Host struct {
 	Comment      string    `json:"comment"`       // user-editable note; keyed by MAC so it follows the device across IP changes
 	FirstSeen    time.Time `json:"first_seen"`
 	LastSeen     time.Time `json:"last_seen"`
+	Eero         *EeroInfo `json:"eero,omitempty"` // router's view (DHCP name, reservation); filled in by Snapshot, never stored
 }
 
 // Observation is the set of facts a scan learned about one host. Empty fields
@@ -61,6 +62,9 @@ type Store struct {
 	mu        sync.RWMutex
 	hosts     map[string]*Host
 	persister Persister
+
+	eero       map[string]EeroInfo // by lowercase MAC; see eero.go
+	eeroStatus EeroStatus
 }
 
 func New() *Store {
@@ -333,7 +337,11 @@ func (s *Store) Snapshot() []Host {
 
 	out := make([]Host, 0, len(s.hosts))
 	for _, h := range s.hosts {
-		out = append(out, cloneHost(h))
+		c := cloneHost(h)
+		if info, ok := s.eero[h.MAC]; ok && h.MAC != "" {
+			c.Eero = &info
+		}
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := primaryIP(out[i]), primaryIP(out[j])

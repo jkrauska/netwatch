@@ -262,6 +262,7 @@
       <th data-k="status"></th>
       <th data-k="ipv4">IPv4</th>
       <th data-k="name">Name</th>
+      <th data-k="comment">Notes</th>
       <th data-k="last">Last seen</th>
       <th data-k="uptime" title="Up (green) / down (red) per hour over the last 3 days; grey = not scanning. Click for detail.">3 days</th>
       <th data-k="category">Category</th>
@@ -269,7 +270,6 @@
       <th data-k="vendor">Vendor</th>
       <th data-k="mac">MAC</th>
       <th data-k="ipv6">IPv6</th>
-      <th data-k="comment">Notes</th>
       <th data-k="first">First seen</th>
       <th class="spacer" aria-hidden="true"></th>
     </tr>
@@ -551,8 +551,8 @@ function makeRow(h) {
   note.addEventListener("change", () => saveNote(tr.dataset.key, note));
   cells.comment.appendChild(note);
 
-  tr.append(cells.icon, cells.status, cells.ip, cells.name, cells.last, cells.spark, cells.category,
-    cells.detection, cells.vendor, cells.mac, cells.ipv6, cells.comment, cells.first,
+  tr.append(cells.icon, cells.status, cells.ip, cells.name, cells.comment, cells.last, cells.spark,
+    cells.category, cells.detection, cells.vendor, cells.mac, cells.ipv6, cells.first,
     td("spacer"));
   return { tr, cells, dot, note, h };
 }

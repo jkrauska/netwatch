@@ -259,3 +259,27 @@ func TestHealthz(t *testing.T) {
 		t.Errorf("/healthz body = %q, want ok", rec.Body.String())
 	}
 }
+
+func TestPresenceEndpoint(t *testing.T) {
+	srv := newTestServer() // no persister: an empty but well-formed window
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/presence?span=72h&slot=1h", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var win store.PresenceWindow
+	if err := json.Unmarshal(rec.Body.Bytes(), &win); err != nil {
+		t.Fatal(err)
+	}
+	if len(win.Scanned) != 72 || win.SlotSeconds != 3600 {
+		t.Errorf("got %d slots of %ds, want 72 of 3600s", len(win.Scanned), win.SlotSeconds)
+	}
+
+	for _, q := range []string{"span=bogus", "slot=-1h", "span=336h&slot=1m"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/presence?"+q, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", q, rec.Code)
+		}
+	}
+}

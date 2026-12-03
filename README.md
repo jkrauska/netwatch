@@ -25,6 +25,12 @@ agents, no cloud, no `sudo`.
   reconciles in place — rows are keyed and only changed cells are patched, so
   scroll position, hover, and text selection survive each refresh. New hosts
   stream in progressively as the sweep runs.
+- **Up/down history.** Every host's presence is recorded in 5-minute buckets
+  (kept 14 days), alongside the buckets the scanner itself ran in, so a gap in
+  scanning is never mistaken for downtime. Each row has a 3-day sparkline
+  (green up, red down, grey no data); click a row for a drawer with the
+  per-5-minute timeline, uptime, and a list of outages. The drawer is
+  linkable as `#host=<key>`.
 - **Built-in tools, no front-end dependencies.** The UI is a single hand-written
   page — no CDN, no framework, no build step:
   - **Editable per-host notes**, persisted server-side and keyed to the MAC so
@@ -137,6 +143,7 @@ go run ./cmd/netwatch -skip-ip 192.168.7.60,192.168.7.61
 | --- | --- |
 | `/` | Single-page web UI |
 | `/api/hosts` | Host inventory as JSON (gzip-encoded when the client sends `Accept-Encoding: gzip`; add `?pretty=1` for indented output). Includes a `paused` flag for the scanner state |
+| `/api/presence` | Up/down history. `?span=72h&slot=1h` (defaults) resamples the 5-minute buckets into slots; `&key=<host key>` limits it to one host. Per slot: `scanned` counts the buckets the scanner covered, `hosts[key].seen` those the host was seen in |
 | `/api/comment` | `POST {"key": "<host key>", "comment": "<text>"}` sets a host's note (keyed to MAC, so it survives IP changes); returns the updated host |
 | `/api/scan` | `GET` returns `{"paused": bool}`; `POST ?action=pause\|resume\|toggle` changes the scanner state and returns the result |
 | `/api/shutdown` | `POST` gracefully stops the server process (used by the UI's stop button) |

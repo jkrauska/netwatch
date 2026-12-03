@@ -50,6 +50,18 @@ CREATE TABLE IF NOT EXISTS eero_clients (
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL DEFAULT ''
+);
+-- Presence history (see presence.go). bucket is a 5-minute index from the
+-- Unix epoch. presence: host <key> was seen in <bucket>. scans: the scanner
+-- ran in <bucket>, so absence from presence there means the host was down.
+CREATE TABLE IF NOT EXISTS presence (
+	key    TEXT NOT NULL,
+	bucket INTEGER NOT NULL,
+	PRIMARY KEY (key, bucket)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS presence_bucket ON presence (bucket);
+CREATE TABLE IF NOT EXISTS scans (
+	bucket INTEGER PRIMARY KEY
 );`
 
 // migrations brings an older `hosts` table up to the current schema. Each
@@ -148,8 +160,88 @@ func (d *DB) SaveHost(h Host) error {
 // DeleteHost removes a host by key. Used when a record is re-keyed from an IP
 // to a newly-learned MAC, so the stale IP-keyed row does not linger.
 func (d *DB) DeleteHost(key string) error {
+	if _, err := d.db.Exec(`DELETE FROM presence WHERE key = ?`, key); err != nil {
+		return err
+	}
 	_, err := d.db.Exec(`DELETE FROM hosts WHERE key = ?`, key)
 	return err
+}
+
+// MarkSeen records that host key was seen in bucket.
+func (d *DB) MarkSeen(key string, bucket int64) error {
+	_, err := d.db.Exec(`INSERT OR IGNORE INTO presence (key, bucket) VALUES (?, ?)`, key, bucket)
+	return err
+}
+
+// MarkScanned records that the scanner ran in bucket.
+func (d *DB) MarkScanned(bucket int64) error {
+	_, err := d.db.Exec(`INSERT OR IGNORE INTO scans (bucket) VALUES (?)`, bucket)
+	return err
+}
+
+// RenamePresence moves a host's history from one key to another, used when an
+// IP-keyed record is folded into its MAC-keyed one. Buckets both keys already
+// have stay with the destination; the source's copies are left for
+// DeleteHost to remove.
+func (d *DB) RenamePresence(from, to string) error {
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	_, err := d.db.Exec(`UPDATE OR IGNORE presence SET key = ? WHERE key = ?`, to, from)
+	return err
+}
+
+// PrunePresence drops history from before bucket.
+func (d *DB) PrunePresence(before int64) error {
+	if _, err := d.db.Exec(`DELETE FROM presence WHERE bucket < ?`, before); err != nil {
+		return err
+	}
+	_, err := d.db.Exec(`DELETE FROM scans WHERE bucket < ?`, before)
+	return err
+}
+
+// Presence returns the scanned buckets in [from, to) and, per host key, the
+// buckets it was seen in. An empty key returns every host.
+func (d *DB) Presence(key string, from, to int64) ([]int64, map[string][]int64, error) {
+	var scanned []int64
+	rows, err := d.db.Query(`SELECT bucket FROM scans WHERE bucket >= ? AND bucket < ? ORDER BY bucket`, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var b int64
+		if err := rows.Scan(&b); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		scanned = append(scanned, b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	q := `SELECT key, bucket FROM presence WHERE bucket >= ? AND bucket < ?`
+	args := []any{from, to}
+	if key != "" {
+		q += ` AND key = ?`
+		args = append(args, key)
+	}
+	rows, err = d.db.Query(q+` ORDER BY key, bucket`, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	seen := make(map[string][]int64)
+	for rows.Next() {
+		var k string
+		var b int64
+		if err := rows.Scan(&k, &b); err != nil {
+			return nil, nil, err
+		}
+		seen[k] = append(seen[k], b)
+	}
+	return scanned, seen, rows.Err()
 }
 
 // SaveAll upserts every host and prunes any rows whose key is no longer present

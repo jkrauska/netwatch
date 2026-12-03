@@ -111,6 +111,14 @@ const bucketSize = 32
 // enrichment runs in the background and updates rows as names resolve.
 func (s *Scanner) Scan(ctx context.Context) error {
 	start := time.Now()
+	// Mark the presence buckets this pass covers, at both ends, so a host
+	// missing from a covered bucket reads as down rather than as no data.
+	s.Store.MarkScanned(start)
+	defer func() {
+		if ctx.Err() == nil {
+			s.Store.MarkScanned(time.Now())
+		}
+	}()
 
 	var enrichers sync.WaitGroup
 	enrichSlots := make(chan struct{}, 4) // bound concurrent enrichment passes

@@ -65,6 +65,12 @@ type Store struct {
 
 	eero       map[string]EeroInfo // by lowercase MAC; see eero.go
 	eeroStatus EeroStatus
+
+	// Presence bookkeeping (see presence.go): the last bucket each key and the
+	// scanner were recorded in, so each costs one DB write per bucket.
+	lastSeenBucket map[string]int64
+	lastScanBucket int64
+	lastPrune      int64
 }
 
 func New() *Store {
@@ -98,13 +104,26 @@ func (s *Store) Upsert(o Observation) {
 	}
 
 	saved, deletedKeys, persister := s.upsertLocked(o)
+	if saved == nil {
+		return
+	}
+	s.mu.Lock()
+	markSeen := s.markSeenLocked(saved.Key, BucketOf(o.Seen))
+	s.mu.Unlock()
 
 	// Persist outside the lock so DB IO never blocks other readers/writers.
-	if persister != nil && saved != nil {
+	if persister != nil {
+		pp, _ := persister.(PresencePersister)
 		for _, k := range deletedKeys {
+			if pp != nil {
+				_ = pp.RenamePresence(k, saved.Key)
+			}
 			_ = persister.DeleteHost(k)
 		}
 		_ = persister.SaveHost(*saved)
+		if pp != nil && markSeen {
+			_ = pp.MarkSeen(saved.Key, BucketOf(o.Seen))
+		}
 	}
 }
 
@@ -198,12 +217,16 @@ func (s *Store) upsertLocked(o Observation) (saved *Host, deletedKeys []string, 
 // IP-only row and the device's MAC row coexisted indefinitely. Run it once at
 // startup after Restore. Returns the number of orphans folded away.
 func (s *Store) ReconcileOrphans() int {
-	merged, deleted, persister := s.reconcileOrphansLocked()
+	merged, deleted, renamedTo, persister := s.reconcileOrphansLocked()
 
 	// Persist outside the lock: delete the vacated orphan rows, then save the
 	// merged MAC-keyed hosts that absorbed them.
 	if persister != nil {
+		pp, _ := persister.(PresencePersister)
 		for _, k := range deleted {
+			if pp != nil {
+				_ = pp.RenamePresence(k, renamedTo[k])
+			}
 			_ = persister.DeleteHost(k)
 		}
 		for i := range merged {
@@ -213,7 +236,8 @@ func (s *Store) ReconcileOrphans() int {
 	return len(deleted)
 }
 
-func (s *Store) reconcileOrphansLocked() (merged []Host, deleted []string, persister Persister) {
+func (s *Store) reconcileOrphansLocked() (merged []Host, deleted []string, renamedTo map[string]string, persister Persister) {
+	renamedTo = make(map[string]string)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -246,13 +270,14 @@ func (s *Store) reconcileOrphansLocked() (merged []Host, deleted []string, persi
 		absorb(owner, h)
 		delete(s.hosts, key)
 		deleted = append(deleted, key)
+		renamedTo[key] = owner.Key
 		touched[owner] = true
 	}
 
 	for h := range touched {
 		merged = append(merged, cloneHost(h))
 	}
-	return merged, deleted, s.persister
+	return merged, deleted, renamedTo, s.persister
 }
 
 // absorb merges an orphan record (src) into a MAC-keyed host (dst). Empty

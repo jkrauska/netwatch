@@ -260,7 +260,7 @@
     <tr>
       <th data-k="category" title="Device type"></th>
       <th data-k="status"></th>
-      <th data-k="ipv4">IPv4</th>
+      <th data-k="ipv4" id="ipHead" title="Addresses in the scanned /24 drop their first two octets; others are shown in full">IPv4</th>
       <th data-k="name">Name</th>
       <th data-k="comment">Notes</th>
       <th data-k="last">Last seen</th>
@@ -496,7 +496,7 @@ function redactHexTail(raw) {
 
 // scanRange derives the dominant /24 from the observed IPv4 addresses and
 // reports its usable host span (x.y.z.1 – x.y.z.254) for the header.
-function scanRange(list) {
+function dominant24(list) {
   const counts = {};
   for (const h of list) for (const ip of (h.ipv4 || [])) {
     const m = ip.match(/^(\d+\.\d+\.\d+)\.\d+$/);
@@ -504,7 +504,20 @@ function scanRange(list) {
   }
   let best = "", n = -1;
   for (const k in counts) if (counts[k] > n) { n = counts[k]; best = k; }
+  return best;
+}
+function scanRange(list) {
+  const best = dominant24(list);
   return best ? `${best}.0/24 (1-254)` : "";
+}
+
+// The scanned /24 (e.g. "192.168.7.") is the same for nearly every host, so
+// the IPv4 column drops its first two octets ("7.136"); an address outside
+// it is shown in full so it stands out.
+let localNet = "";
+function shortIP(ip) {
+  if (!localNet || !ip.startsWith(localNet)) return ip;
+  return ip.split(".").slice(2).join(".");
 }
 
 const sorters = {
@@ -567,9 +580,10 @@ function updateData(row, h) {
   setHTML(c.icon, iconSVG(cat));
   c.icon.title = known ? CATEGORY_LABELS[h.category] : "";
 
-  const ipHTML = ((h.ipv4 || []).map(esc).join("<br>") || "—") + reservationHTML(h) +
+  const ipHTML = ((h.ipv4 || []).map(ip => esc(shortIP(ip))).join("<br>") || "—") + reservationHTML(h) +
     (h.secondary_ips || []).map(x => `<span class="secip" title="outside scanned subnet">${esc(x)}</span>`).join("");
   setHTML(c.ip, ipHTML);
+  c.ip.title = (h.ipv4 || []).join(", "); // full addresses; double-click copies these
 
   // Name: the actual resolved identity (mDNS instance name or reverse-DNS
   // host name). Left blank when unknown — no placeholder text.
@@ -725,6 +739,9 @@ async function refresh() {
     hosts = data.hosts || [];
     $("count").textContent = data.count;
     $("online").textContent = hosts.filter(isOnline).length;
+    const net = dominant24(hosts);
+    localNet = net ? net + "." : "";
+    $("ipHead").textContent = net ? net.split(".").slice(0, 2).join(".") + ".*" : "IPv4";
     const range = scanRange(hosts);
     $("range").innerHTML = range ? `Local Network Scan <b>${range}</b>` : "scanning…";
     $("updated").textContent = new Date(data.generated_at).toLocaleTimeString();
@@ -769,7 +786,7 @@ function fallbackCopy(text) {
 document.querySelector("table").addEventListener("dblclick", e => {
   const cell = e.target.closest("td.copyable");
   if (!cell) return;
-  const text = (cell.classList.contains("ago") && cell.title)
+  const text = ((cell.classList.contains("ago") || cell.classList.contains("ip")) && cell.title)
     ? cell.title
     : (cell.innerText || "").trim();
   if (!text || text === "—") return;

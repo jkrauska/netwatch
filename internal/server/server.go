@@ -45,6 +45,7 @@ func New(s *store.Store, ctrl ScanController) *Server {
 	}
 	srv.mux.Handle("/", http.FileServer(http.FS(sub)))
 	srv.mux.HandleFunc("/api/hosts", srv.handleHosts)
+	srv.mux.HandleFunc("/api/presence", srv.handlePresence)
 	srv.mux.HandleFunc("/api/comment", srv.handleComment)
 	srv.mux.HandleFunc("/api/scan", srv.handleScan)
 	srv.mux.HandleFunc("/api/shutdown", srv.handleShutdown)
@@ -103,6 +104,69 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		enc.SetIndent("", "  ")
 	}
 	_ = enc.Encode(resp)
+}
+
+// handlePresence serves per-host up/down history from the presence buckets.
+// Query parameters:
+//
+//	span  window length ending now, a Go duration (default 72h, max 14 days)
+//	slot  slot width, a Go duration, rounded to whole 5-minute buckets
+//	      (default 1h)
+//	key   one host's key; omit for every host
+//
+// See store.PresenceWindow for the response shape.
+func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	dur := func(name string, def time.Duration) (time.Duration, bool) {
+		v := q.Get(name)
+		if v == "" {
+			return def, true
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			http.Error(w, name+" must be a positive duration like 72h", http.StatusBadRequest)
+			return 0, false
+		}
+		return d, true
+	}
+	span, ok := dur("span", 72*time.Hour)
+	if !ok {
+		return
+	}
+	slot, ok := dur("slot", time.Hour)
+	if !ok {
+		return
+	}
+	if span > store.PresenceRetention {
+		span = store.PresenceRetention
+	}
+	// Bound the response: no more than 4032 slots (14 days of 5-minute ones).
+	if span/slot > 4032 {
+		http.Error(w, "too many slots; widen slot or shorten span", http.StatusBadRequest)
+		return
+	}
+
+	win, err := s.store.Presence(q.Get("key"), time.Now(), span, slot)
+	if err != nil {
+		http.Error(w, "presence: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	var out io.Writer = w
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		gz := gzip.NewWriter(w)
+		defer gz.Close()
+		out = gz
+	}
+	_ = json.NewEncoder(out).Encode(win)
 }
 
 // handleComment sets the user-editable note on a host. POST a JSON body of

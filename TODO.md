@@ -39,8 +39,10 @@ code-review notes have been folded into the code and the README.)
 
 ### Per-host history
 
-- [ ] Track per-host sightings over time (table of seen events) — the
-  per-device complement to the aggregate counts above.
+- [x] Track per-host sightings over time: `presence`/`scans` tables in
+  5-minute buckets, `/api/presence`, row sparklines and a device drawer.
+- [ ] Gaps before this feature shipped read as "no data", not downtime; there
+  is no backfill.
 
 ### Classification refinements
 

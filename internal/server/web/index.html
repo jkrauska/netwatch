@@ -112,7 +112,7 @@
     cursor: pointer; user-select: none; white-space: nowrap; padding-top: 7px; padding-bottom: 7px;
   }
   th:hover { color: var(--fg); }
-  th[data-k="ipv6"], th[data-k="first"], th[data-k="last"] { color: var(--faint); }
+  th[data-k="ipv6"], th[data-k="first"] { color: var(--faint); }
   tbody tr:nth-child(even) td { background: var(--zebra); }
   tbody tr:hover td { background: var(--rowH); }
   td.ip { color: var(--accent); font-weight: 500; white-space: nowrap; }
@@ -179,6 +179,51 @@
   footer .right { margin-left: auto; }
   footer b { color: var(--fg); font-weight: 600; }
   footer .live { color: var(--new); }
+
+  /* --- presence: sparkline column + device drawer --- */
+  :root { --up: #34d399; --down: #f87171; --nodata: var(--line); }
+  body.theme-soft, body.theme-light { --up: #10b981; --down: #ef4444; }
+  td.spark { cursor: pointer; padding-top: 2px; padding-bottom: 2px; }
+  td.spark svg { display: block; width: 144px; height: 16px; }
+  td.spark:hover svg { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+  td.spark .pct { display: block; font-size: 10px; color: var(--faint); line-height: 1.1; }
+  tbody tr { cursor: pointer; }
+  tbody tr.selected td { background: var(--rowH); box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+
+  #drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 100vw); z-index: 10;
+    background: var(--panel); border-left: 1px solid var(--line);
+    box-shadow: -12px 0 32px rgba(0,0,0,0.35); overflow-y: auto;
+    transform: translateX(100%); transition: transform 0.18s ease; padding: 16px 20px 28px;
+  }
+  #drawer.open { transform: none; }
+  #drawer .close {
+    position: absolute; top: 12px; right: 14px; background: none; border: 1px solid var(--line);
+    color: var(--muted); border-radius: 6px; width: 28px; height: 28px; cursor: pointer; font-size: 16px; line-height: 1;
+  }
+  #drawer .close:hover { color: var(--fg); border-color: var(--accent); }
+  #drawer h2 { margin: 0 40px 2px 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  #drawer h2 svg { width: 20px; height: 20px; color: var(--muted); flex: none; }
+  #drawer .subtitle { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  #drawer h3 { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin: 20px 0 8px; font-weight: 600; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 11px; color: var(--muted); }
+  .stat .v.up { color: var(--up); } .stat .v.down { color: var(--down); }
+  .tl { display: grid; grid-template-columns: 74px 1fr; gap: 3px 8px; align-items: center; }
+  .tl .day { font-size: 11px; color: var(--muted); text-align: right; white-space: nowrap; }
+  .tl svg { width: 100%; height: 18px; display: block; }
+  .tl .axis { font-size: 10px; color: var(--faint); display: flex; justify-content: space-between; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+  table.kv, table.outages { width: auto; }
+  table.kv td, table.outages td, table.outages th { border: none; padding: 2px 14px 2px 0; position: static; background: none; vertical-align: top; }
+  table.kv td:first-child { color: var(--muted); font-size: 12px; }
+  table.kv td { white-space: normal; word-break: break-all; }
+  table.outages th { cursor: default; color: var(--muted); }
+  table.outages td.dur { color: var(--down); }
+  #drawer .none { color: var(--faint); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -215,16 +260,17 @@
     <tr>
       <th data-k="category" title="Device type"></th>
       <th data-k="status"></th>
-      <th data-k="ipv4">IPv4</th>
+      <th data-k="ipv4" id="ipHead" title="Addresses in the scanned /24 drop their first two octets; others are shown in full">IPv4</th>
       <th data-k="name">Name</th>
+      <th data-k="comment">Notes</th>
+      <th data-k="last">Last seen</th>
+      <th data-k="uptime" title="Up (green) / down (red) per hour over the last 3 days; grey = not scanning. Click for detail.">3 days</th>
       <th data-k="category">Category</th>
       <th data-k="detection">Detection</th>
       <th data-k="vendor">Vendor</th>
       <th data-k="mac">MAC</th>
       <th data-k="ipv6">IPv6</th>
-      <th data-k="comment">Notes</th>
       <th data-k="first">First seen</th>
-      <th data-k="last">Last seen</th>
       <th class="spacer" aria-hidden="true"></th>
     </tr>
   </thead>
@@ -239,6 +285,11 @@
   <span class="right">updated <b id="updated">—</b></span>
   <span id="status"></span>
 </footer>
+
+<aside id="drawer" aria-hidden="true">
+  <button class="close" type="button" title="Close (Esc)" aria-label="Close">&times;</button>
+  <div id="drawerBody"></div>
+</aside>
 
 <script>
 let hosts = [], sortKey = "ipv4", sortDir = 1, filter = "";
@@ -445,7 +496,7 @@ function redactHexTail(raw) {
 
 // scanRange derives the dominant /24 from the observed IPv4 addresses and
 // reports its usable host span (x.y.z.1 – x.y.z.254) for the header.
-function scanRange(list) {
+function dominant24(list) {
   const counts = {};
   for (const h of list) for (const ip of (h.ipv4 || [])) {
     const m = ip.match(/^(\d+\.\d+\.\d+)\.\d+$/);
@@ -453,7 +504,20 @@ function scanRange(list) {
   }
   let best = "", n = -1;
   for (const k in counts) if (counts[k] > n) { n = counts[k]; best = k; }
+  return best;
+}
+function scanRange(list) {
+  const best = dominant24(list);
   return best ? `${best}.0/24 (1-254)` : "";
+}
+
+// The scanned /24 (e.g. "192.168.7.") is the same for nearly every host, so
+// the IPv4 column drops its first two octets ("7.136"); an address outside
+// it is shown in full so it stands out.
+let localNet = "";
+function shortIP(ip) {
+  if (!localNet || !ip.startsWith(localNet)) return ip;
+  return ip.split(".").slice(2).join(".");
 }
 
 const sorters = {
@@ -468,6 +532,7 @@ const sorters = {
   ipv6: h => ((h.ipv6_global || [])[0] || (h.ipv6_local || [])[0] || ""),
   first: h => new Date(h.first_seen).getTime(),
   last: h => new Date(h.last_seen).getTime(),
+  uptime: h => { const u = uptimeOf(h.key); return u == null ? 2 : -u; },
 };
 
 // setHTML / setText only touch the DOM when the value actually changes, so
@@ -484,7 +549,7 @@ function makeRow(h) {
     icon: td("icon"), status: td("status"), ip: td("ip mono copyable"), name: td("name copyable"),
     comment: td("comment"), category: td("category copyable"), detection: td("detection copyable"),
     vendor: td("vendor copyable"), mac: td("mac mono copyable"), ipv6: td("ipv6 copyable"),
-    first: td("ago copyable"), last: td("ago copyable"),
+    first: td("ago copyable"), last: td("ago copyable"), spark: td("spark"),
   };
   const dot = document.createElement("span");
   cells.status.appendChild(dot);
@@ -499,8 +564,8 @@ function makeRow(h) {
   note.addEventListener("change", () => saveNote(tr.dataset.key, note));
   cells.comment.appendChild(note);
 
-  tr.append(cells.icon, cells.status, cells.ip, cells.name, cells.category,
-    cells.detection, cells.vendor, cells.mac, cells.ipv6, cells.comment, cells.first, cells.last,
+  tr.append(cells.icon, cells.status, cells.ip, cells.name, cells.comment, cells.last, cells.spark,
+    cells.category, cells.detection, cells.vendor, cells.mac, cells.ipv6, cells.first,
     td("spacer"));
   return { tr, cells, dot, note, h };
 }
@@ -515,9 +580,10 @@ function updateData(row, h) {
   setHTML(c.icon, iconSVG(cat));
   c.icon.title = known ? CATEGORY_LABELS[h.category] : "";
 
-  const ipHTML = ((h.ipv4 || []).map(esc).join("<br>") || "—") + reservationHTML(h) +
+  const ipHTML = ((h.ipv4 || []).map(ip => esc(shortIP(ip))).join("<br>") || "—") + reservationHTML(h) +
     (h.secondary_ips || []).map(x => `<span class="secip" title="outside scanned subnet">${esc(x)}</span>`).join("");
   setHTML(c.ip, ipHTML);
+  c.ip.title = (h.ipv4 || []).join(", "); // full addresses; double-click copies these
 
   // Name: the actual resolved identity (mDNS instance name or reverse-DNS
   // host name). Left blank when unknown — no placeholder text.
@@ -559,6 +625,8 @@ function updateData(row, h) {
 
   c.first.title = h.first_seen || "";
   c.last.title = h.last_seen || "";
+  setHTML(c.spark, sparkHTML(h.key));
+  row.tr.classList.toggle("selected", h.key === drawerKey);
 }
 
 // updateCosmetic refreshes only the online dot and the relative "ago" text from
@@ -671,6 +739,9 @@ async function refresh() {
     hosts = data.hosts || [];
     $("count").textContent = data.count;
     $("online").textContent = hosts.filter(isOnline).length;
+    const net = dominant24(hosts);
+    localNet = net ? net + "." : "";
+    $("ipHead").textContent = net ? net.split(".").slice(0, 2).join(".") + ".*" : "IPv4";
     const range = scanRange(hosts);
     $("range").innerHTML = range ? `Local Network Scan <b>${range}</b>` : "scanning…";
     $("updated").textContent = new Date(data.generated_at).toLocaleTimeString();
@@ -678,6 +749,7 @@ async function refresh() {
     setPauseUI(!!data.paused);
     setEeroUI(data.eero);
     render();
+    if (drawerKey) renderDrawer();
   } catch (e) {
     $("status").textContent = " · connection lost";
   }
@@ -714,7 +786,7 @@ function fallbackCopy(text) {
 document.querySelector("table").addEventListener("dblclick", e => {
   const cell = e.target.closest("td.copyable");
   if (!cell) return;
-  const text = (cell.classList.contains("ago") && cell.title)
+  const text = ((cell.classList.contains("ago") || cell.classList.contains("ip")) && cell.title)
     ? cell.title
     : (cell.innerText || "").trim();
   if (!text || text === "—") return;
@@ -924,7 +996,256 @@ $("stop").addEventListener("click", async () => {
   $("status").innerHTML = ' · <span class="paused-tag">server stopped</span>';
 });
 
-refresh();
+// --- Presence history: sparklines and the device drawer ---
+// /api/presence counts, per slot, the 5-minute buckets the scanner covered
+// (scanned) and those a host was seen in (seen). seen/scanned is the slot's
+// uptime; scanned == 0 means netwatch was not running, which is not downtime.
+let presence = null;      // 72 hourly slots, every host
+let drawerKey = null, drawerPresence = null;
+
+async function refreshPresence() {
+  try {
+    const r = await fetch("/api/presence?span=72h&slot=1h");
+    if (!r.ok) return;
+    presence = await r.json();
+    for (const row of rowEls.values()) setHTML(row.cells.spark, sparkHTML(row.h.key));
+  } catch (e) { /* the hosts poll reports connection trouble */ }
+}
+
+function sum(a) { return a.reduce((x, y) => x + y, 0); }
+
+// firstSlot is the index of the window slot holding the host's first sighting.
+// Earlier slots are before the device existed, so they count as no data, not
+// as downtime.
+function firstSlot(win, h) {
+  if (!h || !h.first_seen) return 0;
+  const i = Math.floor((new Date(h.first_seen) - new Date(win.start)) / (win.slot_seconds * 1000));
+  return Math.max(0, i);
+}
+// scannedFor is the window's scanned counts with slots before the host's first
+// sighting zeroed.
+function scannedFor(win, h) {
+  const f = firstSlot(win, h);
+  const step = win.slot_seconds * 1000, bucket = win.bucket_seconds * 1000;
+  // In the slot the host first appeared in, count only the buckets from its
+  // arrival on (an upper bound: the scanner may have missed some of them).
+  const fs = h && h.first_seen ? new Date(h.first_seen).getTime() : 0;
+  const firstEnd = Math.min(Date.now(), new Date(win.start).getTime() + (f + 1) * step);
+  const inFirst = Math.max(1, Math.ceil((firstEnd - Math.floor(fs / bucket) * bucket) / bucket));
+  return win.scanned.map((n, i) => (i < f ? 0 : i === f ? Math.min(n, inFirst) : n));
+}
+function hostByKey(key) { const r = rowEls.get(key); return r ? r.h : hosts.find(x => x.key === key); }
+
+// uptimeOf is a host's uptime fraction over the presence window, or null when
+// there is no scan data to judge by.
+function uptimeOf(key) {
+  if (!presence) return null;
+  const scanned = sum(scannedFor(presence, hostByKey(key)));
+  if (!scanned) return null;
+  const hp = presence.hosts[key];
+  return hp ? Math.min(1, sum(hp.seen) / scanned) : 0;
+}
+function pct(f) {
+  if (f == null) return "—";
+  if (f >= 0.9995) return "100%";
+  return (f * 100).toFixed(f >= 0.99 ? 1 : 0) + "%";
+}
+
+// sparkHTML draws one bar per hour: green up to the fraction of that hour the
+// host was seen, red for the rest, grey stub where nothing was scanning. A host
+// seen before the window started but never inside it is all red, which is the
+// point: it has been gone the whole time.
+function sparkHTML(key) {
+  if (!presence) return "";
+  const n = presence.scanned.length, H = 16, W = 2, G = 0;
+  const seen = (presence.hosts[key] || {}).seen;
+  const scanned = scannedFor(presence, hostByKey(key));
+  let bars = "";
+  for (let i = 0; i < n; i++) {
+    const sc = scanned[i], x = i * (W + G);
+    if (!sc) { bars += `<rect x="${x}" y="${H - 2}" width="${W}" height="2" fill="var(--nodata)"/>`; continue; }
+    const up = Math.round(Math.min(1, (seen ? seen[i] : 0) / sc) * H);
+    if (up < H) bars += `<rect x="${x}" y="0" width="${W}" height="${H - up}" fill="var(--down)"/>`;
+    if (up > 0) bars += `<rect x="${x}" y="${H - up}" width="${W}" height="${up}" fill="var(--up)"/>`;
+  }
+  const u = uptimeOf(key);
+  return `<svg viewBox="0 0 ${n * (W + G)} ${H}" preserveAspectRatio="none" aria-label="3-day uptime ${pct(u)}">${bars}</svg>`
+    + `<span class="pct">${pct(u)} up · 3d</span>`;
+}
+
+// --- Device drawer ---
+const fmtTime = (d) => d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function fmtDur(ms) {
+  const m = Math.round(ms / 60000);
+  if (m < 60) return m + "m";
+  const h = Math.floor(m / 60), r = m % 60;
+  if (h < 48) return h + "h" + (r ? " " + r + "m" : "");
+  return Math.floor(h / 24) + "d " + (h % 24) + "h";
+}
+
+// outagesOf finds runs of scanned-but-unseen 5-minute buckets, newest first.
+// Unscanned buckets are skipped over: they neither break nor extend a run.
+function outagesOf(win, h) {
+  const seen = (win.hosts[h.key] || {}).seen, step = win.slot_seconds * 1000;
+  const t0 = new Date(win.start).getTime(), out = [];
+  let cur = null;
+  scannedFor(win, h).forEach((sc, i) => {
+    if (!sc) return;
+    const at = t0 + i * step;
+    if (!(seen && seen[i])) { if (cur) cur.end = at + step; else cur = { start: at, end: at + step }; }
+    else if (cur) { out.push(cur); cur = null; }
+  });
+  if (cur) { cur.ongoing = true; out.push(cur); }
+  return out.reverse();
+}
+
+// timelineHTML lays the 5-minute buckets out one local calendar day per row,
+// midnight to midnight, so the same time of day lines up vertically.
+function timelineHTML(win, h) {
+  const step = win.slot_seconds * 1000, t0 = new Date(win.start).getTime();
+  const tEnd = t0 + win.scanned.length * step, now = Date.now();
+  const seen = (win.hosts[h.key] || {}).seen, scanned = scannedFor(win, h);
+  const perDay = Math.round(86400000 / step);
+  let day = new Date(t0); day.setHours(0, 0, 0, 0);
+  let rows = "";
+  while (day.getTime() < tEnd) {
+    const ds = day.getTime();
+    let cells = "";
+    for (let j = 0; j < perDay; j++) {
+      const at = ds + j * step;
+      if (at < t0 || at >= tEnd || at > now) continue;
+      const i = Math.round((at - t0) / step);
+      const sc = scanned[i];
+      const up = sc && seen && seen[i];
+      const fill = !sc ? "var(--nodata)" : up ? "var(--up)" : "var(--down)";
+      const state = !sc ? "not scanning" : up ? "up" : "down";
+      cells += `<rect x="${j}" y="0" width="1.02" height="1" fill="${fill}"><title>${fmtTime(new Date(at))} — ${state}</title></rect>`;
+    }
+    // hour gridlines every 6h
+    for (let hh = 6; hh < 24; hh += 6) cells += `<line x1="${hh * perDay / 24}" y1="0" x2="${hh * perDay / 24}" y2="1" stroke="var(--panel)" stroke-width="0.6"/>`;
+    const label = day.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    rows += `<div class="day">${label}</div><svg viewBox="0 0 ${perDay} 1" preserveAspectRatio="none">${cells}</svg>`;
+    day.setDate(day.getDate() + 1);
+  }
+  rows += `<div></div><div class="axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>`;
+  return `<div class="tl">${rows}</div>
+    <div class="legend"><span><i style="background:var(--up)"></i>seen</span><span><i style="background:var(--down)"></i>not seen</span><span><i style="background:var(--nodata)"></i>no data (not scanning, or before first seen)</span><span>5-minute buckets</span></div>`;
+}
+
+function kvRow(k, v) { return v ? `<tr><td>${esc(k)}</td><td>${v}</td></tr>` : ""; }
+
+function renderDrawer() {
+  const body = $("drawerBody");
+  const h = hosts.find(x => x.key === drawerKey);
+  if (!h) { body.innerHTML = `<p class="none">This device is no longer in the inventory.</p>`; return; }
+  const known = h.category && CATEGORY_LABELS[h.category];
+  const name = primaryName(h) || (h.ipv4 || [])[0] || h.key;
+  const online = isOnline(h);
+  let html = `<h2>${iconSVG(known ? h.category : "unknown")}<span>${redactHexName(esc(name))}</span></h2>
+    <div class="subtitle mono">${esc((h.ipv4 || []).join(", ") || "no IPv4")} · ${h.mac ? redactHexTail(h.mac) : "no MAC"}${h.vendor ? " · " + esc(h.vendor) : ""}</div>`;
+
+  const win = drawerPresence;
+  const scanned = win ? sum(scannedFor(win, h)) : 0;
+  const seenN = win && win.hosts[h.key] ? sum(win.hosts[h.key].seen) : 0;
+  const up = scanned ? Math.min(1, seenN / scanned) : null;
+  const outs = win ? outagesOf(win, h) : [];
+  const longest = outs.reduce((m, o) => Math.max(m, o.end - o.start), 0);
+  html += `<div class="stats">
+    <div class="stat"><div class="v ${online ? "up" : "down"}">${online ? "Online" : "Offline"}</div><div class="l">last seen ${esc(ago(h.last_seen))}</div></div>
+    <div class="stat"><div class="v">${pct(up)}</div><div class="l">uptime, last 3 days</div></div>
+    <div class="stat"><div class="v">${outs.length}</div><div class="l">outages, last 3 days</div></div>
+    <div class="stat"><div class="v">${longest ? fmtDur(longest) : "—"}</div><div class="l">longest outage</div></div>
+  </div>`;
+
+  html += `<h3>Last 3 days</h3>` + (win ? timelineHTML(win, h) : `<p class="none">loading…</p>`);
+
+  if (win) {
+    html += `<h3>Outages</h3>`;
+    if (!outs.length) html += `<p class="none">${scanned ? "None — seen in every scanned 5-minute bucket." : "No scan data yet."}</p>`;
+    else {
+      html += `<table class="outages"><tr><th>From</th><th>To</th><th>Length</th></tr>` +
+        outs.slice(0, 50).map(o => `<tr><td>${fmtTime(new Date(o.start))}</td><td>${o.ongoing ? "<i>still down</i>" : fmtTime(new Date(o.end))}</td><td class="dur">${fmtDur(o.end - o.start)}</td></tr>`).join("") +
+        `</table>` + (outs.length > 50 ? `<p class="none">…and ${outs.length - 50} more</p>` : "");
+    }
+  }
+
+  const v6 = [...(h.ipv6_global || []), ...(h.ipv6_local || [])];
+  const e = h.eero;
+  html += `<h3>Details</h3><table class="kv">` +
+    kvRow("First seen", esc(new Date(h.first_seen).toLocaleString()) + ` (${esc(ago(h.first_seen))})`) +
+    kvRow("Last seen", esc(new Date(h.last_seen).toLocaleString())) +
+    kvRow("Category", known ? esc(CATEGORY_LABELS[h.category]) : "") +
+    kvRow("Hostname", esc(h.hostname)) +
+    kvRow("mDNS name", esc(h.mdns_name)) +
+    kvRow("Model", esc(h.mdns_model)) +
+    kvRow("Services", esc((h.mdns_services || []).join(", "))) +
+    kvRow("eero name", e ? esc(eeroName(h)) : "") +
+    kvRow("Reservation", e && e.reserved ? esc(e.reserved_ip + (e.reserved_name ? " (" + e.reserved_name + ")" : "")) : "") +
+    kvRow("Other IPv4", esc((h.secondary_ips || []).join(", "))) +
+    kvRow("IPv6", v6.map(redactHexTail).join("<br>")) +
+    kvRow("Notes", esc(h.comment)) +
+    kvRow("Key", `<span class="mono">${redactHexTail(h.key)}</span>`) +
+    `</table>`;
+  setHTML(body, html); // the 5 s poll re-renders; skip it when nothing changed
+}
+
+async function loadDrawerPresence() {
+  const key = drawerKey;
+  if (!key) return;
+  try {
+    const r = await fetch("/api/presence?span=72h&slot=5m&key=" + encodeURIComponent(key));
+    if (!r.ok || key !== drawerKey) return;
+    drawerPresence = await r.json();
+    renderDrawer();
+  } catch (e) {}
+}
+
+function openDrawer(key, push = true) {
+  if (drawerKey !== key) drawerPresence = null;
+  drawerKey = key;
+  for (const row of rowEls.values()) row.tr.classList.toggle("selected", row.h.key === key);
+  $("drawer").classList.add("open");
+  $("drawer").setAttribute("aria-hidden", "false");
+  if (push) history.replaceState(null, "", "#host=" + encodeURIComponent(key));
+  renderDrawer();
+  loadDrawerPresence();
+}
+function closeDrawer() {
+  drawerKey = null; drawerPresence = null;
+  $("drawer").classList.remove("open");
+  $("drawer").setAttribute("aria-hidden", "true");
+  for (const row of rowEls.values()) row.tr.classList.remove("selected");
+  history.replaceState(null, "", location.pathname + location.search);
+}
+$("drawer").querySelector(".close").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && drawerKey && document.activeElement.tagName !== "INPUT") closeDrawer(); });
+
+// A single click on a row opens its drawer. Double-click still copies a cell,
+// so the open waits a beat and a second click cancels it. The sparkline opens
+// at once, and the Notes input never opens anything.
+let clickTimer = null;
+$("rows").addEventListener("click", e => {
+  if (e.target.closest("input, a, button")) return;
+  const tr = e.target.closest("tr");
+  if (!tr) return;
+  clearTimeout(clickTimer);
+  if (e.target.closest("td.spark")) { openDrawer(tr.dataset.key); return; }
+  if (e.detail > 1) return;
+  if (getSelection().toString()) return; // the user is selecting text
+  clickTimer = setTimeout(() => openDrawer(tr.dataset.key), 250);
+});
+$("rows").addEventListener("dblclick", () => clearTimeout(clickTimer));
+
+function drawerFromHash() {
+  const m = location.hash.match(/^#host=(.+)$/);
+  if (m) openDrawer(decodeURIComponent(m[1]), false);
+}
+window.addEventListener("hashchange", drawerFromHash);
+
+refresh().then(drawerFromHash);
+refreshPresence();
+setInterval(() => { if (!stopped) refreshPresence(); }, 60000);
+setInterval(() => { if (!stopped && drawerKey) loadDrawerPresence(); }, 60000);
 setInterval(() => { if (!stopped) refresh(); }, 5000);   // data refresh
 setInterval(tickCosmetic, 1000); // relative-time + online dot, no fetch
 </script>
